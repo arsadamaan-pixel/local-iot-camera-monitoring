@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This is for educational research in a controlled lab environment on self-owned devices only. -->
+<resources>
+    <string name="app_name">IoT Camera Mon</string>
+    <string name="status_running">Monitoring app running.\nStart and stop this device from the dashboard on your laptop.</string>
+    <string name="status_permission_denied">Camera, microphone, and notification permissions are required. Open Settings to grant them, then reopen this app.</string>
+</resources>

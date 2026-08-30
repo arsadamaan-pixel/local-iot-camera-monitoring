@@ -1,0 +1,330 @@
+<!-- This is for educational research in a controlled lab environment on self-owned devices only. -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>IoT Camera Monitoring Dashboard</title>
+    <style>
+        body {
+            font-family: sans-serif;
+            text-align: center;
+            background: #111;
+            color: #eee;
+            padding: 20px;
+        }
+        #deviceCount {
+            font-size: 18px;
+            margin: 12px 0 28px;
+        }
+        .grid {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 20px;
+        }
+        .device-card {
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 8px;
+            padding: 12px;
+            width: 340px;
+        }
+        .device-card.offline {
+            opacity: 0.5;
+        }
+        .device-id {
+            font-size: 12px;
+            color: #888;
+            word-break: break-all;
+        }
+        .connection-badge {
+            display: inline-block;
+            font-size: 11px;
+            padding: 2px 8px;
+            border-radius: 10px;
+            margin-top: 6px;
+        }
+        .connection-badge.lan {
+            background: #16321a;
+            color: #7dd88a;
+        }
+        .connection-badge.remote {
+            background: #32250f;
+            color: #e0b25a;
+        }
+        .connection-badge.unknown {
+            background: #2a2a2a;
+            color: #888;
+        }
+        .last-seen {
+            font-size: 12px;
+            color: #6c6;
+            margin-top: 4px;
+        }
+        .device-card.offline .last-seen {
+            color: #c66;
+        }
+        .streaming-state {
+            font-size: 12px;
+            margin-top: 2px;
+        }
+        .streaming-state.on {
+            color: #6c6;
+        }
+        .streaming-state.off {
+            color: #999;
+        }
+        .stream-controls button.stop {
+            background: #5a2020;
+            color: #eee;
+        }
+        img {
+            max-width: 100%;
+            border: 2px solid #444;
+            margin-top: 8px;
+        }
+        button {
+            padding: 6px 14px;
+            font-size: 14px;
+            margin-top: 10px;
+        }
+        .empty-state {
+            color: #888;
+            margin-top: 40px;
+        }
+        #restartInfo {
+            display: inline-block;
+            background: #1a1a1a;
+            border: 1px solid #333;
+            border-radius: 8px;
+            padding: 10px 16px;
+            margin-top: 8px;
+            font-size: 14px;
+        }
+        #restartInfo .label {
+            color: #888;
+            margin-right: 6px;
+        }
+        #restartCommand {
+            color: #6c6;
+            font-family: monospace;
+        }
+        #copyCommandButton {
+            margin-left: 10px;
+            padding: 2px 10px;
+            font-size: 12px;
+            margin-top: 0;
+        }
+    </style>
+</head>
+<body>
+    <h1>Camera Monitoring Dashboard</h1>
+    <div id="restartInfo">
+        <span class="label">To restart this server:</span><span id="restartCommand">./start.command</span>
+        <button id="copyCommandButton" onclick="copyRestartCommand()">Copy</button>
+    </div>
+    <div id="deviceCount">Connected Devices: 0</div>
+
+    <div id="deviceGrid" class="grid"></div>
+    <p id="emptyState" class="empty-state" hidden>No devices have connected yet.</p>
+
+    <script>
+        const SAMPLE_RATE = 16000;
+        const JITTER_BUFFER_SECONDS = 0.15; // small cushion against network jitter
+        const audioStates = {}; // device_id -> playback state
+
+        function copyRestartCommand() {
+            const command = document.getElementById('restartCommand').textContent;
+            navigator.clipboard.writeText(command).then(() => {
+                const button = document.getElementById('copyCommandButton');
+                const original = button.textContent;
+                button.textContent = 'Copied!';
+                setTimeout(() => { button.textContent = original; }, 1500);
+            });
+        }
+
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function renderDevices(devices) {
+            const grid = document.getElementById('deviceGrid');
+            const emptyState = document.getElementById('emptyState');
+            document.getElementById('deviceCount').textContent = 'Connected Devices: ' + devices.length;
+            emptyState.hidden = devices.length > 0;
+
+            const currentIds = new Set(devices.map(d => d.device_id));
+
+            // A device that disappeared from /devices: stop its audio and remove its card.
+            for (const id of Object.keys(audioStates)) {
+                if (!currentIds.has(id)) {
+                    stopAudio(id);
+                }
+            }
+            document.querySelectorAll('.device-card').forEach(card => {
+                const id = card.dataset.deviceId;
+                if (!currentIds.has(id)) {
+                    card.remove();
+                }
+            });
+
+            devices.forEach(device => {
+                let card = document.getElementById('card-' + device.device_id);
+                if (!card) {
+                    card = document.createElement('div');
+                    card.id = 'card-' + device.device_id;
+                    card.className = 'device-card';
+                    card.dataset.deviceId = device.device_id;
+                    card.innerHTML =
+                        '<div class="device-id">' + escapeHtml(device.device_id) + '</div>' +
+                        '<div class="last-seen"></div>' +
+                        '<div class="connection-badge"></div>' +
+                        '<div class="streaming-state"></div>' +
+                        '<div class="stream-controls">' +
+                        '<button class="start" onclick="setDeviceStreaming(\'' + device.device_id + '\', \'start\')">▶ Start</button> ' +
+                        '<button class="stop" onclick="setDeviceStreaming(\'' + device.device_id + '\', \'stop\')">⏹ Stop</button>' +
+                        '</div>' +
+                        '<img src="/stream?device_id=' + encodeURIComponent(device.device_id) + '" alt="Live stream" />' +
+                        '<div>' +
+                        '<button onclick="toggleAudio(\'' + device.device_id + '\')" id="audioButton-' + device.device_id + '">🔊 Start Audio</button>' +
+                        '</div>' +
+                        '<p id="audioStatus-' + device.device_id + '"></p>';
+                    grid.appendChild(card);
+                }
+                card.classList.toggle('offline', !device.online);
+                card.querySelector('.last-seen').textContent = device.online
+                    ? 'Online'
+                    : ('Last seen ' + device.last_seen_seconds_ago + 's ago');
+
+                const stateEl = card.querySelector('.streaming-state');
+                stateEl.textContent = device.streaming_enabled ? '● Streaming' : '○ Idle';
+                stateEl.className = 'streaming-state ' + (device.streaming_enabled ? 'on' : 'off');
+
+                const badgeEl = card.querySelector('.connection-badge');
+                const badgeLabels = { lan: '🏠 Same Network', remote: '🌐 Remote (Mobile Data)', unknown: '· Connecting…' };
+                badgeEl.textContent = badgeLabels[device.connection_type] || badgeLabels.unknown;
+                badgeEl.className = 'connection-badge ' + (device.connection_type || 'unknown');
+            });
+        }
+
+        function setDeviceStreaming(deviceId, action) {
+            fetch('/command', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ device_id: deviceId, action: action })
+            })
+                .then(() => refreshDevices())
+                .catch(() => {});
+        }
+
+        function refreshDevices() {
+            fetch('/devices')
+                .then(response => response.json())
+                .then(data => renderDevices(data.devices))
+                .catch(() => {});
+        }
+
+        function toggleAudio(deviceId) {
+            const state = audioStates[deviceId];
+            if (state && state.running) {
+                stopAudio(deviceId);
+            } else {
+                startAudio(deviceId);
+            }
+        }
+
+        async function startAudio(deviceId) {
+            const button = document.getElementById('audioButton-' + deviceId);
+            const status = document.getElementById('audioStatus-' + deviceId);
+            if (!button || !status) return;
+
+            const state = {
+                ctx: new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SAMPLE_RATE }),
+                nextTime: 0,
+                leftover: null,
+                reader: null,
+                running: true,
+            };
+            // Start slightly in the future rather than exactly "now" — gives incoming chunks
+            // a small cushion so a slightly-late chunk doesn't cause an audible gap.
+            state.nextTime = state.ctx.currentTime + JITTER_BUFFER_SECONDS;
+            audioStates[deviceId] = state;
+
+            button.textContent = '🔇 Stop Audio';
+            status.textContent = 'Connecting...';
+
+            try {
+                const response = await fetch('/audio-stream?device_id=' + encodeURIComponent(deviceId));
+                state.reader = response.body.getReader();
+                status.textContent = 'Live audio playing';
+
+                while (state.running) {
+                    const { value, done } = await state.reader.read();
+                    if (done) break;
+                    if (value && value.length > 0) {
+                        playPcmChunk(state, value);
+                    }
+                }
+            } catch (err) {
+                if (status) status.textContent = 'Audio stopped: ' + err.message;
+            }
+        }
+
+        function stopAudio(deviceId) {
+            const state = audioStates[deviceId];
+            if (!state) return;
+            state.running = false;
+            delete audioStates[deviceId];
+
+            const button = document.getElementById('audioButton-' + deviceId);
+            const status = document.getElementById('audioStatus-' + deviceId);
+            if (button) button.textContent = '🔊 Start Audio';
+            if (status) status.textContent = '';
+
+            if (state.reader) {
+                state.reader.cancel();
+            }
+            if (state.ctx) {
+                state.ctx.close();
+            }
+        }
+
+        function playPcmChunk(state, bytes) {
+            let data = bytes;
+            if (state.leftover !== null) {
+                const merged = new Uint8Array(state.leftover.length + data.length);
+                merged.set(state.leftover, 0);
+                merged.set(data, state.leftover.length);
+                data = merged;
+                state.leftover = null;
+            }
+            if (data.length % 2 !== 0) {
+                state.leftover = data.slice(data.length - 1);
+                data = data.slice(0, data.length - 1);
+            }
+            if (data.length === 0) return;
+
+            const sampleCount = data.length / 2;
+            const audioBuffer = state.ctx.createBuffer(1, sampleCount, SAMPLE_RATE);
+            const channelData = audioBuffer.getChannelData(0);
+            const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+            for (let i = 0; i < sampleCount; i++) {
+                channelData[i] = view.getInt16(i * 2, true) / 32768;
+            }
+
+            const source = state.ctx.createBufferSource();
+            source.buffer = audioBuffer;
+            source.connect(state.ctx.destination);
+
+            const startAt = Math.max(state.nextTime, state.ctx.currentTime);
+            source.start(startAt);
+            state.nextTime = startAt + audioBuffer.duration;
+        }
+
+        refreshDevices();
+        setInterval(refreshDevices, 5000);
+    </script>
+</body>
+</html>
