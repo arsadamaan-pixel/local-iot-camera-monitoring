@@ -6,7 +6,7 @@ self-owned devices only.*
 This is a practical run-sheet for presenting the system live. Each step lists what to do, what
 to say, and what the audience should see. Total time: ~10-15 minutes for all four demos.
 
-**Before the viva:** if you plan to run the Remote Demo (§4), the DuckDNS + router port-forward
+**Before the viva:** if you plan to run the Remote Demo (§4), the Cloudflare Tunnel + Access
 setup in `SYSTEM_DESIGN.md` §9 must already be done in advance — do not attempt that setup live.
 
 ---
@@ -82,31 +82,34 @@ Requires 2-3 physical phones with the app installed, on the same WiFi.
 
 ## 4. Remote Demo (mobile data)
 
-Prerequisite: `NetworkClient.REMOTE_SERVER_URL` was already set to your DuckDNS domain and the
-APK on this phone was rebuilt with it (`SYSTEM_DESIGN.md` §9). Router port-forwarding and DuckDNS
-are already live.
+Prerequisite: `NetworkClient.REMOTE_SERVER_URL` was already set to the Cloudflare Tunnel hostname
+and the APK on this phone was rebuilt with it (`SYSTEM_DESIGN.md` §9). `cloudflared tunnel run`
+is already active (either standalone, or via `server/start.command`'s `CLOUDFLARE_TUNNEL_NAME`).
 
-1. On the phone, turn **WiFi off** and **Mobile Data on**.
-2. Wait roughly 15-30 seconds — no interaction on the phone.
-3. **Say:** "The phone has no UI to enter a new address. It tries the home WiFi URL first, that
-   fails now, and it automatically falls back to the DuckDNS address baked into the build at
-   compile time."
-4. On the dashboard, the phone's card should still be present and eventually show **Online**
+1. On the laptop browser, open the tunnel's public HTTPS URL (not `localhost`) and log in through
+   the Cloudflare Access page when prompted.
+2. **Say:** "This login page is Cloudflare Access, sitting in front of the tunnel — only my own
+   email can get past it. That's what makes it safe to expose this outside the home WiFi."
+3. On the phone, turn **WiFi off** and **Mobile Data on**.
+4. Wait roughly 15-30 seconds — no interaction on the phone.
+5. **Say:** "The phone has no UI to enter a new address. It tries the home WiFi URL first, that
+   fails now, and it automatically falls back to the Cloudflare Tunnel URL baked into the build
+   at compile time."
+6. On the dashboard, the phone's card should still be present and eventually show **Online**
    again (once a `/command` poll over mobile data succeeds).
-5. Click **▶ Start** — live video/audio should appear exactly as in the Local Demo, now traveling
-   over the public internet through the port-forward.
-6. **Say the security caveat out loud:** "This works because port 5051 is forwarded on my home
-   router to this laptop, with no authentication in front of it. That's acceptable for this
-   demo; it is explicitly documented as a risk not to leave running (`SYSTEM_DESIGN.md` §9)."
+7. Click **▶ Start** — live video/audio should appear exactly as in the Local Demo, now traveling
+   over the public internet through the tunnel, with no port forwarded on the router at all.
+8. **Say:** "There's no open port on my router for this — `cloudflared` makes an outbound-only
+   connection to Cloudflare, and Access is what gates who can reach it."
 
 ---
 
 ## 5. Teardown
 
 1. On the dashboard, click **⏹ Stop** on every device card still streaming.
-2. On the laptop, stop the server: `Ctrl+C` in its terminal.
-3. **If the Remote Demo (§4) was run:** immediately remove or disable the router's port-forwarding
-   rule for port 5051 — the whole point of §9's security warning is not leaving this exposed
-   after the demo ends.
+2. On the laptop, stop the server and tunnel: `Ctrl+C` in the `start.command` window (stops both).
+3. **If the Remote Demo (§4) was run:** the Cloudflare Tunnel goes down with it, and Access's
+   login gate goes with it too — nothing is left exposed once the process stops. Unlike router
+   port-forwarding, there is no separate rule to remember to remove afterward.
 4. Phones can stay installed; the app is idle and harmless with the server stopped (it just
    keeps polling and getting no response).
