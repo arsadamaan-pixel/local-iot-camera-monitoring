@@ -1,0 +1,20 @@
+server/.venv/
+server/__pycache__/
+__pycache__/
+*.pyc
+server/request.json
+server/static/*.jpg
+android-app/build/
+android-app/app/build/
+android-app/.gradle/
+android-app/local.properties
+.DS_Store
+.playwright-mcp/
+apk-releases/
+
+# Excluded from the public repo — internal tooling / session-specific config,
+# not relevant to a visitor and not needed to build or run the project.
+.claude/
+CLAUDE.md
+.commandcode/
+skills-lock.json
