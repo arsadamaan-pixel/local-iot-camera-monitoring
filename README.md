@@ -1,6 +1,6 @@
 # Local IoT Camera Monitoring System
 
-A multi-device, buttonless IoT camera/audio monitoring system — an Android app that turns any
+A multi-device, buttonless IoT camera/audio monitoring system - an Android app that turns any
 phone into a remote-controlled camera, and a Flask dashboard that watches all of them live, with
 secure remote access via Cloudflare Tunnel. Built as the proof-of-concept for an MSc thesis on
 local IoT camera monitoring systems.
