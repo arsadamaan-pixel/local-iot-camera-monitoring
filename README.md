@@ -97,6 +97,50 @@ This is a lab proof-of-concept, not a hardened product:
 - Every device in this project is owned by the author, and the Android app shows a persistent,
   non-dismissable notification any time the camera/microphone are active, by design.
 
+### How remote access is secured
+
+Nothing is ever port-forwarded on the home router, and the laptop never has an open port facing
+the public internet. `cloudflared` on the laptop makes an **outbound-only** connection to
+Cloudflare — the same direction a normal browser tab uses — so there is no inbound port for
+anything to scan or attack. Cloudflare Access then sits in front of that tunnel as a login gate.
+
+```mermaid
+flowchart LR
+    subgraph internet["Public internet"]
+        visitor["Browser<br/>(anyone with the link)"]
+    end
+
+    subgraph cloudflare["Cloudflare edge"]
+        access["Access login gate<br/>email allow-list"]
+        tunnel["Tunnel endpoint"]
+    end
+
+    subgraph laptop["Researcher's laptop (local only, never exposed)"]
+        flask["Flask server<br/>localhost:5051<br/>no auth of its own"]
+    end
+
+    visitor -->|"HTTPS request to<br/>iot-camera.yourdomain.example"| access
+    access -->|"blocked — wrong email"| deny(["🚫 Cloudflare login page<br/>never reaches the laptop"])
+    access -->|"allowed — matches researcher's email"| tunnel
+    tunnel -->|"outbound-only connection<br/>opened by cloudflared, no inbound port"| flask
+
+    phone["Android app<br/>(mobile data)"] -->|"Service Token headers<br/>(machine credential, no browser login)"| tunnel
+
+    lan["Same-WiFi browser / phone"] -.->|"direct LAN request<br/>bypasses Cloudflare entirely"| flask
+```
+
+- A random visitor hitting the link gets stopped **at Cloudflare's edge** — the request never
+  reaches the laptop at all, so there's nothing to probe or fingerprint even if someone finds the
+  URL.
+- The Android app can't complete an interactive browser login, so it authenticates with a
+  Cloudflare **Service Token** instead (a machine credential, scoped to just this app) — see
+  [SYSTEM_DESIGN.md §9](SYSTEM_DESIGN.md).
+- On the same home WiFi, none of this is even in the path — the phone talks straight to the
+  laptop over the LAN, which is why the system still works with the tunnel stopped.
+- The real hostname isn't published here on purpose — `iot-camera.yourdomain.example` above is a
+  placeholder; see [SYSTEM_DESIGN.md §9](SYSTEM_DESIGN.md) for how to set up the equivalent on
+  your own domain.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
