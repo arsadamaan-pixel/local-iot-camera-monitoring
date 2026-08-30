@@ -11,6 +11,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -32,6 +33,15 @@ class NetworkClient(context: Context, private val deviceId: String) {
         // own — this is the deliberate manual step a researcher takes once, in code, for a
         // remote deployment. Leave blank ("") to disable the remote fallback entirely.
         const val REMOTE_SERVER_URL = ""
+
+        // Only needed if the Cloudflare Access application in front of REMOTE_SERVER_URL (§9)
+        // requires a Service Token — the app has no browser to complete an interactive login,
+        // so these headers stand in for that. Generate a token in Cloudflare Zero Trust
+        // (Access → Service Auth), add a "Service Auth" policy allowing it on the Access
+        // application, then paste both values here and rebuild. Leave both blank to send no
+        // Access headers at all (e.g. when REMOTE_SERVER_URL isn't Access-protected).
+        const val CF_ACCESS_CLIENT_ID = ""
+        const val CF_ACCESS_CLIENT_SECRET = ""
 
         private const val PREFS_NAME = "iot_camera_prefs"
         private const val KEY_SERVER_URL = "server_url"
@@ -86,6 +96,16 @@ class NetworkClient(context: Context, private val deviceId: String) {
         }
     }
 
+    // Adds Cloudflare Access Service Token headers when configured (see CF_ACCESS_CLIENT_ID
+    // above); a no-op builder step when they're blank, so this is safe to call unconditionally.
+    private fun Request.Builder.withAccessHeaders(): Request.Builder {
+        if (CF_ACCESS_CLIENT_ID.isNotEmpty()) header("CF-Access-Client-Id", CF_ACCESS_CLIENT_ID)
+        if (CF_ACCESS_CLIENT_SECRET.isNotEmpty()) {
+            header("CF-Access-Client-Secret", CF_ACCESS_CLIENT_SECRET)
+        }
+        return this
+    }
+
     // Sends one low-resolution live-view frame. Used continuously while monitoring runs.
     fun uploadFrame(bytes: ByteArray): Boolean {
         for (base in candidateBaseUrls()) {
@@ -93,6 +113,7 @@ class NetworkClient(context: Context, private val deviceId: String) {
                 val request = Request.Builder()
                     .url("$base/frame")
                     .header("X-Device-Id", deviceId)
+                    .withAccessHeaders()
                     .post(bytes.toRequestBody("image/jpeg".toMediaType()))
                     .build()
 
@@ -116,6 +137,7 @@ class NetworkClient(context: Context, private val deviceId: String) {
                 val request = Request.Builder()
                     .url("$base/audio")
                     .header("X-Device-Id", deviceId)
+                    .withAccessHeaders()
                     .post(bytes.toRequestBody("application/octet-stream".toMediaType()))
                     .build()
 
@@ -141,18 +163,26 @@ class NetworkClient(context: Context, private val deviceId: String) {
                 val request = Request.Builder()
                     .url("$base/command")
                     .header("X-Device-Id", deviceId)
+                    .withAccessHeaders()
                     .get()
                     .build()
 
                 client.newCall(request).execute().use { response ->
                     if (response.isSuccessful) {
-                        lastWorkingBaseUrl = base
                         val body = response.body?.string() ?: return false
-                        return JSONObject(body).optBoolean("should_stream", false)
+                        // A candidate can return 200 with a non-JSON body — e.g. an HTML login
+                        // page from an auth gate (Cloudflare Access) sitting in front of it
+                        // rather than the Flask server itself. Only trust this as "working" once
+                        // the body actually parses, so a login page doesn't get cached as sticky.
+                        val shouldStream = JSONObject(body).optBoolean("should_stream", false)
+                        lastWorkingBaseUrl = base
+                        return shouldStream
                     }
                 }
             } catch (e: IOException) {
                 // Try the next candidate base URL, if any.
+            } catch (e: JSONException) {
+                // Response wasn't JSON (e.g. an HTML auth page) — try the next candidate.
             }
         }
         return false
